@@ -15,12 +15,7 @@ export default function Dashboard() {
   const [selectedAlert, setSelectedAlert] = useState<SOS | null>(null);
   const [loading, setLoading] = useState(true);
   const [activeTab, setActiveTab] = useState<'all' | 'critical' | 'mesh'>('all');
-
-  useEffect(() => {
-    fetchAlerts();
-    const interval = setInterval(fetchAlerts, 4000);
-    return () => clearInterval(interval);
-  }, []);
+  const [clockTime, setClockTime] = useState<string>('--:--:--');
 
   const fetchAlerts = async () => {
     try {
@@ -35,6 +30,16 @@ export default function Dashboard() {
       setLoading(false);
     }
   };
+
+  useEffect(() => {
+    void fetchAlerts();
+    setClockTime(new Date().toLocaleTimeString());
+    const interval = setInterval(() => {
+      void fetchAlerts();
+      setClockTime(new Date().toLocaleTimeString());
+    }, 4000);
+    return () => clearInterval(interval);
+  }, []);
 
   const handleUpdateStatus = async (id: string, status: string) => {
     try {
@@ -80,7 +85,7 @@ export default function Dashboard() {
         </div>
 
         <div className="ops-meta">
-          <div className="time-readout">{new Date().toLocaleTimeString()}</div>
+          <div className="time-readout">{clockTime}</div>
           <div className="user-pill">COMMANDER</div>
         </div>
       </nav>
@@ -217,7 +222,7 @@ export default function Dashboard() {
                       <label>TRANSCRIPTION / MESSAGE</label>
                       <div className="msg-log">
                         <Terminal size={14} />
-                        <span>"{selectedAlert.message}"</span>
+                        <span>&quot;{selectedAlert.message}&quot;</span>
                       </div>
                     </div>
                   </div>

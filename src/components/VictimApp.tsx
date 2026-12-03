@@ -80,10 +80,15 @@ export default function VictimApp() {
   }, []);
 
   useEffect(() => {
-    syncLocation();
+    const timer = setTimeout(() => {
+      void syncLocation();
+    }, 0);
     // Auto-refresh every 30 seconds to keep position fresh
-    const interval = setInterval(() => syncLocation(true), 30000);
-    return () => clearInterval(interval);
+    const interval = setInterval(() => void syncLocation(true), 30000);
+    return () => {
+      clearTimeout(timer);
+      clearInterval(interval);
+    };
   }, [syncLocation]);
 
   const handleSendSOS = async () => {
@@ -202,7 +207,7 @@ export default function VictimApp() {
                         key={c.id}
                         onClick={() => setMessage(c.label)}
                         className={clsx("v4-cond-btn", message === c.label && "active")}
-                        style={{ '--accent': c.color } as any}
+                        style={{ '--accent': c.color } as React.CSSProperties}
                       >
                         <c.icon size={22} />
                         <span>{c.label}</span>

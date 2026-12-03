@@ -5,7 +5,9 @@ import { useEffect, useState } from 'react';
 import { MapContainer, TileLayer, Marker, Popup, useMap, LayersControl } from 'react-leaflet';
 import { SOS } from '@/lib/store';
 
-let L: any;
+import type * as LeafletTypes from 'leaflet';
+
+let L: typeof LeafletTypes | undefined;
 
 function ChangeView({ center, zoom }: { center: [number, number], zoom: number }) {
   const map = useMap();
@@ -17,7 +19,7 @@ function ChangeView({ center, zoom }: { center: [number, number], zoom: number }
 
 export default function SOSMap({ alerts = [], activeAlert }: { alerts: SOS[], activeAlert?: SOS }) {
   const [mounted, setMounted] = useState(false);
-  const [icons, setIcons] = useState<Record<string, any>>({});
+  const [icons, setIcons] = useState<Record<string, LeafletTypes.DivIcon>>({});
   const [debugLog, setDebugLog] = useState<string[]>([]);
 
   const addLog = (msg: string) => {
@@ -54,8 +56,8 @@ export default function SOSMap({ alerts = [], activeAlert }: { alerts: SOS[], ac
 
         addLog("Leaflet Ready.");
         setMounted(true);
-      } catch (err: any) {
-        addLog(`Leaflet Error: ${err.message}`);
+      } catch (err: unknown) {
+        addLog(`Leaflet Error: ${err instanceof Error ? err.message : String(err)}`);
       }
     };
     initLeaflet();
