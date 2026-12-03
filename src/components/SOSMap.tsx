@@ -30,17 +30,18 @@ export default function SOSMap({ alerts = [], activeAlert }: { alerts: SOS[], ac
     const initLeaflet = async () => {
       try {
         addLog("Initializing Leaflet...");
-        L = (await import('leaflet')).default;
+        const leaflet = (await import('leaflet')).default;
+        L = leaflet;
 
-        const DefaultIcon = L.icon({
+        const DefaultIcon = leaflet.icon({
           iconUrl: 'https://cdnjs.cloudflare.com/ajax/libs/leaflet/1.7.1/images/marker-icon.png',
           shadowUrl: 'https://cdnjs.cloudflare.com/ajax/libs/leaflet/1.7.1/images/marker-shadow.png',
           iconSize: [25, 41],
           iconAnchor: [12, 41],
         });
-        L.Marker.prototype.options.icon = DefaultIcon;
+        leaflet.Marker.prototype.options.icon = DefaultIcon;
 
-        const createPulseIcon = (color: string) => L.divIcon({
+        const createPulseIcon = (color: string) => leaflet.divIcon({
           className: 'custom-div-icon',
           html: `<div style="background-color: ${color}; width: 16px; height: 16px; border-radius: 50%; border: 3px solid white; box-shadow: 0 0 20px ${color};" class="pulse-marker"></div>`,
           iconSize: [24, 24],
