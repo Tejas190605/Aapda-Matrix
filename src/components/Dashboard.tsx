@@ -32,13 +32,18 @@ export default function Dashboard() {
   };
 
   useEffect(() => {
-    void fetchAlerts();
-    setClockTime(new Date().toLocaleTimeString());
+    const initTimer = setTimeout(() => {
+      void fetchAlerts();
+      setClockTime(new Date().toLocaleTimeString());
+    }, 0);
     const interval = setInterval(() => {
       void fetchAlerts();
       setClockTime(new Date().toLocaleTimeString());
     }, 4000);
-    return () => clearInterval(interval);
+    return () => {
+      clearTimeout(initTimer);
+      clearInterval(interval);
+    };
   }, []);
 
   const handleUpdateStatus = async (id: string, status: string) => {

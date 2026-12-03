@@ -1,6 +1,6 @@
 
 import { NextResponse } from 'next/server';
-import { addSOS, getSOS } from '@/lib/store';
+import { addSOS, getSOS, updateSOS } from '@/lib/store';
 import { analyzeSOS } from '@/lib/ai';
 
 export async function GET() {
@@ -35,7 +35,6 @@ export async function POST(req: Request) {
 export async function PATCH(req: Request) {
           try {
                     const { id, status } = await req.json();
-                    const { updateSOS } = require('@/lib/store');
                     const updated = updateSOS(id, { status });
                     if (updated) {
                               return NextResponse.json({ success: true, data: updated });
