@@ -3,6 +3,21 @@
 > [!NOTE]
 > **Demonstration Prototype:** Aapda Matrix is a hackathon/demonstration web application built with **Next.js 16**, **React 19**, and **Leaflet**. It is **not** a live emergency-response dispatch system and does **not** contact emergency services or send real SMS/mesh transmissions.
 
+
+## Live Demo & Screenshots
+
+- **Live Application:** [https://aapda-matrix-omega.vercel.app](https://aapda-matrix-omega.vercel.app)
+- **Demo Access:** Synthetic emergency triage prototype (in-memory demo store, not a live dispatch service)
+
+![Aapda Matrix Desktop Overview](docs/screenshots/01-overview.png)
+
+<details>
+<summary>Mobile Responsive View</summary>
+
+![Aapda Matrix Mobile View](docs/screenshots/02-mobile-view.png)
+
+</details>
+
 ## Implemented Functionality
 - **SOS Submission (`/sos`):** Submits synthetic distress reports (coordinates, message, battery level, offline-flag) to `POST /api/sos`.
 - **Rule-Based Triage (`src/lib/ai.ts`):** Classifies incoming SOS text into `Critical`, `High`, `Moderate`, or `Low` priority and category (`Major Injury`, `Trapped/Rising Water`, `Medical Supplies Need`, `Food/Water Depletion`, `General Assistance`) using deterministic keyword rules.
