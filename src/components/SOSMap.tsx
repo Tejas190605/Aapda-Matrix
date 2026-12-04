@@ -79,10 +79,10 @@ export default function SOSMap({
       <MapContainer center={mapCenter} zoom={mapZoom} style={{ height: "100%", width: "100%", background: "#020617" }} scrollWheelZoom>
         <ChangeView center={mapCenter} zoom={mapZoom} />
         <LayersControl position="topright">
-          <LayersControl.BaseLayer checked name="Dark Tactical Grid">
+          <LayersControl.BaseLayer checked name="OpenStreetMap Grid">
             <TileLayer
-              url="https://{s}.basemaps.cartocdn.com/dark_all/{z}/{x}/{y}{r}.png"
-              attribution="&copy; CARTO &copy; OpenStreetMap"
+              url="https://tile.openstreetmap.org/{z}/{x}/{y}.png"
+              attribution="&copy; OpenStreetMap contributors"
             />
           </LayersControl.BaseLayer>
           <LayersControl.BaseLayer name="Satellite View">
