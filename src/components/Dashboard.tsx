@@ -31,21 +31,26 @@ export default function Dashboard() {
   const [submittingSos, setSubmittingSos] = useState(false);
 
   useEffect(() => {
-    setClockTime(new Date().toLocaleTimeString());
-    const timer = setInterval(() => setClockTime(new Date().toLocaleTimeString()), 1000);
-    try {
-      const cached = sessionStorage.getItem(SESSION_KEY);
-      if (cached) {
-        const parsed = JSON.parse(cached) as SOS[];
-        if (Array.isArray(parsed) && parsed.length > 0) {
-          setAlerts(parsed);
-          setSelectedAlert(parsed[0]);
+    const hydrateTimer = setTimeout(() => {
+      setClockTime(new Date().toLocaleTimeString());
+      try {
+        const cached = sessionStorage.getItem(SESSION_KEY);
+        if (cached) {
+          const parsed = JSON.parse(cached) as SOS[];
+          if (Array.isArray(parsed) && parsed.length > 0) {
+            setAlerts(parsed);
+            setSelectedAlert(parsed[0]);
+          }
         }
+      } catch {
+        // keep baseline
       }
-    } catch {
-      // keep baseline
-    }
-    return () => clearInterval(timer);
+    }, 0);
+    const timer = setInterval(() => setClockTime(new Date().toLocaleTimeString()), 1000);
+    return () => {
+      clearTimeout(hydrateTimer);
+      clearInterval(timer);
+    };
   }, []);
 
   const persistSessionAlerts = (next: SOS[]) => {
