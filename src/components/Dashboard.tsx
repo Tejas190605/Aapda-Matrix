@@ -1,391 +1,665 @@
-
 "use client";
 
-import { useState, useEffect } from 'react';
-import dynamic from 'next/dynamic';
-import { AlertCircle, MapPin, Battery, WifiOff, Shield, Users, Activity, Radio, ChevronRight, Bell, Settings, Search, Globe, ChevronDown, Terminal, Zap } from 'lucide-react';
-import { motion, AnimatePresence } from 'framer-motion';
-import { SOS } from '@/lib/store';
-import { clsx } from 'clsx';
+import { useEffect, useMemo, useState } from "react";
+import dynamic from "next/dynamic";
+import Link from "next/link";
+import {
+  Activity,
+  AlertCircle,
+  GitCompare,
+  Layers,
+  PlusCircle,
+  Radio,
+  RotateCcw,
+  Search,
+  Send,
+  Shield,
+  Terminal,
+  Zap,
+} from "lucide-react";
+import { SOS } from "@/lib/store";
+import { analyzeSOS } from "@/lib/ai";
+import { buildSeededIncidents, DISASTER_SCENARIOS, SIM_RESOURCES } from "@/lib/simulation-data";
 
-const SOSMap = dynamic(() => import('./SOSMap'), { ssr: false });
+const SOSMap = dynamic(() => import("./SOSMap"), { ssr: false });
+const SESSION_KEY = "aapda_matrix_session_alerts_v2";
 
 export default function Dashboard() {
-  const [alerts, setAlerts] = useState<SOS[]>([]);
-  const [selectedAlert, setSelectedAlert] = useState<SOS | null>(null);
-  const [loading, setLoading] = useState(true);
-  const [activeTab, setActiveTab] = useState<'all' | 'critical' | 'mesh'>('all');
-  const [clockTime, setClockTime] = useState<string>('--:--:--');
+  const baselineAlerts = useMemo(() => buildSeededIncidents(), []);
+  const [alerts, setAlerts] = useState<SOS[]>(baselineAlerts);
+  const [selectedAlert, setSelectedAlert] = useState<SOS | null>(baselineAlerts[0]);
+  const [compareId, setCompareId] = useState<string>(baselineAlerts[9]?.id || baselineAlerts[1].id);
+  const [activeTab, setActiveTab] = useState<"all" | "critical" | "mesh">("all");
+  const [categoryFilter, setCategoryFilter] = useState<string>("All");
+  const [statusFilter, setStatusFilter] = useState<string>("All");
+  const [searchQuery, setSearchQuery] = useState<string>("");
+  const [clockTime, setClockTime] = useState<string>("--:--:--");
+  const [rightMode, setRightMode] = useState<"detail" | "scenarios" | "sos" | "resources" | "compare">("detail");
 
-  const fetchAlerts = async () => {
-    try {
-      const res = await fetch('/api/sos');
-      const data = await res.json();
-      if (data.success) {
-        setAlerts(data.data);
-      }
-    } catch (e) {
-      console.error("Fetch failed", e);
-    } finally {
-      setLoading(false);
-    }
-  };
+  // Synthetic SOS submission controls
+  const [selectedScenarioId, setSelectedScenarioId] = useState<string>(DISASTER_SCENARIOS[0].scenarioId);
+  const [sosMessage, setSosMessage] = useState<string>(DISASTER_SCENARIOS[0].message);
+  const [sosLat, setSosLat] = useState<string>(String(DISASTER_SCENARIOS[0].lat));
+  const [sosLng, setSosLng] = useState<string>(String(DISASTER_SCENARIOS[0].lng));
+  const [sosOffline, setSosOffline] = useState<boolean>(DISASTER_SCENARIOS[0].isOffline);
+  const [submittingSos, setSubmittingSos] = useState(false);
 
   useEffect(() => {
-    const initTimer = setTimeout(() => {
-      void fetchAlerts();
-      setClockTime(new Date().toLocaleTimeString());
-    }, 0);
-    const interval = setInterval(() => {
-      void fetchAlerts();
-      setClockTime(new Date().toLocaleTimeString());
-    }, 4000);
-    return () => {
-      clearTimeout(initTimer);
-      clearInterval(interval);
-    };
+    setClockTime(new Date().toLocaleTimeString());
+    const timer = setInterval(() => setClockTime(new Date().toLocaleTimeString()), 1000);
+
+    try {
+      const cached = sessionStorage.getItem(SESSION_KEY);
+      if (cached) {
+        const parsed = JSON.parse(cached) as SOS[];
+        if (Array.isArray(parsed) && parsed.length > 0) {
+          setAlerts(parsed);
+          setSelectedAlert(parsed[0]);
+        }
+      }
+    } catch {
+      // keep baselineAlerts
+    }
+
+    return () => clearInterval(timer);
   }, []);
 
-  const handleUpdateStatus = async (id: string, status: string) => {
+  const persistSessionAlerts = (next: SOS[]) => {
+    setAlerts(next);
     try {
-      await fetch('/api/sos', {
-        method: 'PATCH',
-        headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify({ id, status })
-      });
-      fetchAlerts();
-      setSelectedAlert(null);
-    } catch (e) {
-      console.error("Update failed", e);
+      sessionStorage.setItem(SESSION_KEY, JSON.stringify(next));
+    } catch {
+      // ignore storage quota errors
     }
   };
 
-  const filteredAlerts = alerts.filter(a => {
-    if (activeTab === 'critical') return a.priority === 'Critical' || a.priority === 'High';
-    if (activeTab === 'mesh') return a.isOffline;
-    return true;
-  });
+  const handleUpdateStatus = async (id: string, status: SOS["status"]) => {
+    const next = alerts.map((a) => (a.id === id ? { ...a, status } : a));
+    persistSessionAlerts(next);
+    const updated = next.find((a) => a.id === id) || null;
+    setSelectedAlert(updated);
 
-  const stats = [
-    { label: "Active Incidents", value: alerts.length, icon: Activity, color: "text-red-400" },
-    { label: "Critical Priority", value: alerts.filter(a => a.priority === 'Critical').length, icon: Shield, color: "text-orange-400" },
-    { label: "Relay Nodes", value: 12, icon: Radio, color: "text-blue-400" },
-    { label: "SAR Readiness", value: "High", icon: Zap, color: "text-emerald-400" },
-  ];
+    try {
+      await fetch("/api/sos", {
+        method: "PATCH",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ id, status }),
+      });
+    } catch {
+      // session state already updated
+    }
+  };
+
+  const handleLoadScenario = (scenarioId: string) => {
+    setSelectedScenarioId(scenarioId);
+    const sc = DISASTER_SCENARIOS.find((s) => s.scenarioId === scenarioId);
+    if (!sc) return;
+    setSosMessage(sc.message);
+    setSosLat(String(sc.lat));
+    setSosLng(String(sc.lng));
+    setSosOffline(sc.isOffline);
+
+    const matching = alerts.find((a) => a.message.includes(sc.message.slice(0, 30)));
+    if (matching) {
+      setSelectedAlert(matching);
+      setRightMode("detail");
+    }
+  };
+
+  const handleSubmitSyntheticSOS = async (e: React.FormEvent) => {
+    e.preventDefault();
+    if (!sosMessage.trim()) return;
+    setSubmittingSos(true);
+    const triage = analyzeSOS(sosMessage);
+    const latNum = Number(sosLat) || 19.076;
+    const lngNum = Number(sosLng) || 72.8777;
+
+    let created: SOS = {
+      id: `SIM-${Math.random().toString(36).substring(2, 6).toUpperCase()}`,
+      lat: latNum,
+      lng: lngNum,
+      message: sosMessage.trim(),
+      timestamp: new Date().toISOString(),
+      battery: 65,
+      isOffline: sosOffline,
+      priority: triage.priority,
+      category: triage.category,
+      status: "New",
+    };
+
+    try {
+      const res = await fetch("/api/sos", {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({
+          lat: latNum,
+          lng: lngNum,
+          message: sosMessage.trim(),
+          battery: 65,
+          isOffline: sosOffline,
+        }),
+      });
+      const json = await res.json();
+      if (json?.success && json?.data) created = json.data;
+    } catch {
+      // keep locally triaged SOS
+    }
+
+    const next = [created, ...alerts];
+    persistSessionAlerts(next);
+    setSelectedAlert(created);
+    setRightMode("detail");
+    setSubmittingSos(false);
+  };
+
+  const handleResetSimulation = () => {
+    try {
+      sessionStorage.removeItem(SESSION_KEY);
+    } catch {
+      // ignore
+    }
+    const fresh = buildSeededIncidents();
+    setAlerts(fresh);
+    setSelectedAlert(fresh[0]);
+    setActiveTab("all");
+    setCategoryFilter("All");
+    setStatusFilter("All");
+    setSearchQuery("");
+  };
+
+  const categories = useMemo(
+    () => ["All", ...Array.from(new Set(alerts.map((a) => a.category))).sort()],
+    [alerts]
+  );
+
+  const filteredAlerts = useMemo(() => {
+    const q = searchQuery.trim().toLowerCase();
+    return alerts.filter((a) => {
+      if (activeTab === "critical" && a.priority !== "Critical" && a.priority !== "High") return false;
+      if (activeTab === "mesh" && !a.isOffline) return false;
+      if (categoryFilter !== "All" && a.category !== categoryFilter) return false;
+      if (statusFilter !== "All" && a.status !== statusFilter) return false;
+      if (
+        q &&
+        !a.id.toLowerCase().includes(q) &&
+        !a.category.toLowerCase().includes(q) &&
+        !a.message.toLowerCase().includes(q)
+      ) {
+        return false;
+      }
+      return true;
+    });
+  }, [alerts, activeTab, categoryFilter, statusFilter, searchQuery]);
+
+  // All KPI stats derived strictly from actual simulation records & resource fixtures
+  const relayNodes = SIM_RESOURCES.filter((r) => r.type === "Relay Node");
+  const onlineRelays = relayNodes.filter((r) => r.status === "Online").length;
+  const sarUnits = SIM_RESOURCES.filter((r) => r.type === "Medical/SAR");
+  const readySar = sarUnits.filter((r) => r.status === "Available").length;
+  const readinessPct = sarUnits.length > 0 ? Math.round((readySar / sarUnits.length) * 100) : 0;
+
+  const activeCount = alerts.filter((a) => a.status !== "Rescued").length;
+  const criticalCount = alerts.filter((a) => a.priority === "Critical" && a.status !== "Rescued").length;
+
+  const compareAlert = alerts.find((a) => a.id === compareId) || alerts[1] || alerts[0];
+
+  const priorityBadge = (p: SOS["priority"]) => {
+    if (p === "Critical") return "bg-red-500/20 text-red-300 border-red-500/40";
+    if (p === "High") return "bg-orange-500/20 text-orange-300 border-orange-500/40";
+    if (p === "Moderate") return "bg-blue-500/20 text-blue-300 border-blue-500/40";
+    return "bg-emerald-500/20 text-emerald-300 border-emerald-500/40";
+  };
 
   return (
-    <div className="operational-dashboard">
-      <nav className="top-global-nav">
-        <div className="branding-area">
-          <div className="hq-logo"><Shield size={20} fill="#ef4444" color="#ef4444" /></div>
-          <div className="hq-text">
-            <h1>AAPDA MATRIX <span>GLOBAL HQ</span></h1>
-            <div className="live-line"><div className="ping"></div> LIVE DATA STREAM SECURED</div>
+    <div className="min-h-screen lg:h-screen w-full bg-slate-950 text-slate-100 flex flex-col lg:overflow-hidden">
+      {/* Top Command Bar */}
+      <nav className="border-b border-slate-800 bg-slate-900/90 px-4 py-2.5 flex flex-wrap items-center justify-between gap-3">
+        <div className="flex items-center gap-3">
+          <div className="p-2 rounded-lg bg-red-500/15 border border-red-500/30 text-red-400">
+            <Shield size={18} />
+          </div>
+          <div>
+            <div className="flex items-center gap-2">
+              <h1 className="text-sm sm:text-base font-extrabold tracking-wide text-white">
+                AAPDA MATRIX <span className="text-red-400">SIMULATION HQ</span>
+              </h1>
+              <span className="text-[10px] px-2 py-0.5 rounded bg-amber-500/15 text-amber-300 border border-amber-500/30 font-semibold">
+                SYNTHETIC SIMULATION • NOT LIVE DISPATCH
+              </span>
+            </div>
+            <p className="text-[11px] text-slate-400">
+              {DISASTER_SCENARIOS.length} disaster scenarios • {alerts.length} seeded incidents • {SIM_RESOURCES.length} simulated assets
+            </p>
           </div>
         </div>
 
-        <div className="search-global">
-          <Search size={14} />
-          <input type="text" placeholder="Scan IDs, Coordinates, or Regions..." />
-        </div>
-
-        <div className="ops-meta">
-          <div className="time-readout">{clockTime}</div>
-          <div className="user-pill">COMMANDER</div>
+        <div className="flex flex-wrap items-center gap-2">
+          <div className="relative">
+            <Search size={14} className="absolute left-2.5 top-2.5 text-slate-400" />
+            <input
+              type="text"
+              value={searchQuery}
+              onChange={(e) => setSearchQuery(e.target.value)}
+              placeholder="Search ID, category, sector..."
+              className="pl-8 pr-3 py-1.5 rounded-lg bg-slate-950 border border-slate-700 text-xs text-slate-100 w-52 sm:w-64"
+            />
+          </div>
+          <button
+            type="button"
+            onClick={() => setRightMode("scenarios")}
+            className="px-2.5 py-1.5 rounded-lg bg-slate-800 hover:bg-slate-700 text-xs font-semibold text-slate-200 flex items-center gap-1"
+          >
+            <Layers size={13} /> 25 Scenarios
+          </button>
+          <button
+            type="button"
+            onClick={() => setRightMode("sos")}
+            className="px-2.5 py-1.5 rounded-lg bg-red-600 hover:bg-red-500 text-xs font-semibold text-white flex items-center gap-1"
+          >
+            <PlusCircle size={13} /> Synthetic SOS
+          </button>
+          <button
+            type="button"
+            onClick={handleResetSimulation}
+            className="px-2.5 py-1.5 rounded-lg border border-slate-700 hover:bg-slate-800 text-xs text-slate-300 flex items-center gap-1"
+          >
+            <RotateCcw size={13} /> Reset
+          </button>
+          <Link href="/" className="text-xs text-slate-400 hover:text-white px-2">
+            Home
+          </Link>
+          <span className="text-xs font-mono text-slate-400 hidden sm:inline">{clockTime}</span>
         </div>
       </nav>
 
-      <div className="main-ops-layout">
-        <aside className="intel-sidebar">
-          <div className="intel-section">
-            <header className="sect-h">
-              <h3>SYSTEM STATS</h3>
-              <Settings size={14} />
-            </header>
-            <div className="stats-grid">
-              {stats.map((s, i) => (
-                <div key={i} className="stat-brick">
-                  <div className="brick-h"><s.icon size={12} className={s.color} /> {s.label}</div>
-                  <div className="brick-v">{s.value}</div>
-                </div>
-              ))}
+      {/* Main Split Workspace */}
+      <div className="flex-1 grid grid-cols-1 lg:grid-cols-12 min-h-0">
+        {/* Left Sidebar: KPIs + Filters + Incident Queue */}
+        <aside className="lg:col-span-4 xl:col-span-3 border-r border-slate-800 bg-slate-900/50 flex flex-col min-h-0">
+          {/* Computed Simulation KPIs */}
+          <div className="p-3 border-b border-slate-800 grid grid-cols-2 gap-2">
+            <div className="p-2.5 rounded-lg bg-slate-950/80 border border-slate-800">
+              <div className="text-[10px] text-slate-400 flex items-center gap-1">
+                <Activity size={11} className="text-red-400" /> ACTIVE INCIDENTS
+              </div>
+              <div className="text-lg font-bold text-white mt-0.5">{activeCount}</div>
+            </div>
+            <div className="p-2.5 rounded-lg bg-slate-950/80 border border-slate-800">
+              <div className="text-[10px] text-slate-400 flex items-center gap-1">
+                <AlertCircle size={11} className="text-orange-400" /> CRITICAL OPEN
+              </div>
+              <div className="text-lg font-bold text-orange-300 mt-0.5">{criticalCount}</div>
+            </div>
+            <div className="p-2.5 rounded-lg bg-slate-950/80 border border-slate-800">
+              <div className="text-[10px] text-slate-400 flex items-center gap-1">
+                <Radio size={11} className="text-sky-400" /> RELAY NODES
+              </div>
+              <div className="text-lg font-bold text-sky-300 mt-0.5">
+                {onlineRelays}/{relayNodes.length}
+              </div>
+            </div>
+            <div className="p-2.5 rounded-lg bg-slate-950/80 border border-slate-800">
+              <div className="text-[10px] text-slate-400 flex items-center gap-1">
+                <Zap size={11} className="text-emerald-400" /> SAR READINESS
+              </div>
+              <div className="text-lg font-bold text-emerald-300 mt-0.5">{readinessPct}%</div>
             </div>
           </div>
 
-          <div className="intel-section feed-area">
-            <header className="sect-h">
-              <h3>ACTIVE PINGS</h3>
-              <div className="feed-toggles">
-                <button className={activeTab === 'all' ? 'on' : ''} onClick={() => setActiveTab('all')}>ALL</button>
-                <button className={activeTab === 'critical' ? 'on' : ''} onClick={() => setActiveTab('critical')}>CRIT</button>
+          {/* Queue Filters */}
+          <div className="p-3 border-b border-slate-800 space-y-2">
+            <div className="flex items-center justify-between gap-1">
+              <div className="flex gap-1">
+                {(["all", "critical", "mesh"] as const).map((t) => (
+                  <button
+                    key={t}
+                    type="button"
+                    onClick={() => setActiveTab(t)}
+                    className={`px-2 py-1 rounded text-[11px] font-semibold uppercase ${
+                      activeTab === t ? "bg-red-600 text-white" : "bg-slate-800 text-slate-300"
+                    }`}
+                  >
+                    {t === "all" ? `All (${alerts.length})` : t === "critical" ? "Crit/High" : "Mesh"}
+                  </button>
+                ))}
               </div>
-            </header>
-
-            <div className="incident-list">
-              {filteredAlerts.length === 0 && <div className="empty-state">SCANNING FOR PINGS...</div>}
-              {filteredAlerts.map(alert => (
-                <motion.div
-                  layout
-                  initial={{ x: -20, opacity: 0 }}
-                  animate={{ x: 0, opacity: 1 }}
-                  key={alert.id}
-                  onClick={() => setSelectedAlert(alert)}
-                  className={clsx("incident-tab", selectedAlert?.id === alert.id && "selected", alert.priority.toLowerCase())}
-                >
-                  <div className="tab-h">
-                    <span className="p-dot"></span>
-                    <span className="p-cat">{alert.category}</span>
-                    <span className="p-time">{new Date(alert.timestamp).toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' })}</span>
-                  </div>
-                  <div className="tab-b">{alert.message}</div>
-                  <div className="tab-f">
-                    <span>{alert.lat.toFixed(4)}, {alert.lng.toFixed(4)}</span>
-                    {alert.status !== 'New' && <span className="status-tag">{alert.status}</span>}
-                  </div>
-                </motion.div>
-              ))}
+              <span className="text-[11px] text-slate-400">{filteredAlerts.length} shown</span>
             </div>
+
+            <div className="grid grid-cols-2 gap-2">
+              <select
+                aria-label="Category filter"
+                value={categoryFilter}
+                onChange={(e) => setCategoryFilter(e.target.value)}
+                className="rounded bg-slate-950 border border-slate-700 px-2 py-1 text-[11px] text-slate-200"
+              >
+                {categories.map((c) => (
+                  <option key={c} value={c}>
+                    {c === "All" ? "All Categories" : c}
+                  </option>
+                ))}
+              </select>
+              <select
+                aria-label="Status filter"
+                value={statusFilter}
+                onChange={(e) => setStatusFilter(e.target.value)}
+                className="rounded bg-slate-950 border border-slate-700 px-2 py-1 text-[11px] text-slate-200"
+              >
+                {["All", "New", "Assigned", "Rescued"].map((s) => (
+                  <option key={s} value={s}>
+                    {s === "All" ? "All Statuses" : s}
+                  </option>
+                ))}
+              </select>
+            </div>
+          </div>
+
+          {/* Scrollable Incident Queue */}
+          <div className="flex-1 overflow-y-auto p-2.5 space-y-2 max-h-[380px] lg:max-h-none">
+            {filteredAlerts.length === 0 ? (
+              <div className="p-6 text-center text-xs text-slate-400">
+                No simulated incidents match current filters.
+              </div>
+            ) : (
+              filteredAlerts.map((alert) => {
+                const isSel = selectedAlert?.id === alert.id;
+                return (
+                  <button
+                    key={alert.id}
+                    type="button"
+                    onClick={() => {
+                      setSelectedAlert(alert);
+                      setRightMode("detail");
+                    }}
+                    className={`w-full text-left p-2.5 rounded-xl border transition ${
+                      isSel
+                        ? "border-red-500 bg-red-500/10"
+                        : "border-slate-800 bg-slate-950/60 hover:border-slate-700"
+                    }`}
+                  >
+                    <div className="flex items-center justify-between gap-2">
+                      <span className="text-[11px] font-mono font-bold text-slate-300">{alert.id}</span>
+                      <span className={`text-[10px] px-1.5 py-0.5 rounded border ${priorityBadge(alert.priority)}`}>
+                        {alert.priority}
+                      </span>
+                    </div>
+                    <div className="text-xs font-semibold text-white mt-1">{alert.category}</div>
+                    <div className="text-[11px] text-slate-400 mt-0.5 line-clamp-2">{alert.message}</div>
+                    <div className="flex items-center justify-between mt-1.5 text-[10px] text-slate-500">
+                      <span>
+                        {alert.lat.toFixed(3)}, {alert.lng.toFixed(3)}
+                      </span>
+                      <span className="text-slate-300 font-semibold">{alert.status}</span>
+                    </div>
+                  </button>
+                );
+              })
+            )}
           </div>
         </aside>
 
-        <main className="map-theatre">
-          <div className="map-view-wrapper">
-            <SOSMap alerts={alerts} activeAlert={selectedAlert || undefined} />
+        {/* Center Map Theatre */}
+        <main className="lg:col-span-5 xl:col-span-6 relative min-h-[360px] lg:min-h-0">
+          <SOSMap
+            alerts={filteredAlerts}
+            activeAlert={selectedAlert || undefined}
+            onSelectAlert={(a) => {
+              setSelectedAlert(a);
+              setRightMode("detail");
+            }}
+          />
+          <div className="pointer-events-none absolute bottom-3 left-3 z-[400] bg-slate-950/85 border border-slate-800 rounded-lg px-3 py-1.5 text-[11px] text-slate-300 flex items-center gap-3">
+            <span className="flex items-center gap-1">
+              <span className="w-2.5 h-2.5 rounded-full bg-red-500 inline-block" /> Critical
+            </span>
+            <span className="flex items-center gap-1">
+              <span className="w-2.5 h-2.5 rounded-full bg-orange-500 inline-block" /> High
+            </span>
+            <span className="flex items-center gap-1">
+              <span className="w-2.5 h-2.5 rounded-full bg-blue-500 inline-block" /> Moderate
+            </span>
+            <span className="flex items-center gap-1">
+              <span className="w-2.5 h-2.5 rounded-full bg-emerald-500 inline-block" /> Low
+            </span>
+          </div>
+        </main>
 
-            <div className="map-overlay-tl">
-              <div className="intel-box">
-                <div className="line">CURRENT FOCUS: {selectedAlert ? `ID-${selectedAlert.id.toUpperCase()}` : "SURVEILLANCE MODE"}</div>
-                <div className="line">G-IMAGE: SATELLITE (ESRI-WORLD)</div>
-                <div className="line">ZOOM: {selectedAlert ? "15.0x (TACTICAL)" : "12.0x (STRATEGIC)"}</div>
-              </div>
-            </div>
-
-            <div className="map-overlay-br">
-              <div className="map-legend">
-                <div className="l-item"><div className="dot critical"></div> CRITICAL</div>
-                <div className="l-item"><div className="dot high"></div> HIGH</div>
-                <div className="l-item"><div className="dot moderate"></div> MODERATE</div>
-              </div>
-            </div>
+        {/* Right Operations Inspector / Scenario Library / Compare / Resources */}
+        <section className="lg:col-span-3 border-l border-slate-800 bg-slate-900/70 flex flex-col min-h-0">
+          <div className="p-2 border-b border-slate-800 flex flex-wrap gap-1">
+            {(
+              [
+                ["detail", "Inspector"],
+                ["scenarios", "Scenarios (25)"],
+                ["sos", "Submit SOS"],
+                ["compare", "Compare"],
+                ["resources", "Assets"],
+              ] as const
+            ).map(([mode, label]) => (
+              <button
+                key={mode}
+                type="button"
+                onClick={() => setRightMode(mode)}
+                className={`px-2 py-1 rounded text-[11px] font-semibold ${
+                  rightMode === mode ? "bg-sky-600 text-white" : "bg-slate-800 text-slate-300"
+                }`}
+              >
+                {label}
+              </button>
+            ))}
           </div>
 
-          <AnimatePresence>
-            {selectedAlert && (
-              <motion.div
-                initial={{ x: 500 }}
-                animate={{ x: 0 }}
-                exit={{ x: 500 }}
-                className="tactical-panel"
-              >
-                <div className="panel-h">
-                  <div className="id-code">INTEL REPORT #ID-{selectedAlert.id.substr(0, 10).toUpperCase()}</div>
-                  <button onClick={() => setSelectedAlert(null)} className="close-panel">X</button>
+          <div className="flex-1 overflow-y-auto p-3.5 space-y-3">
+            {rightMode === "detail" && selectedAlert && (
+              <>
+                <div className="flex items-center justify-between">
+                  <span className="font-mono text-xs font-bold text-sky-400">#{selectedAlert.id}</span>
+                  <span className={`text-xs px-2 py-0.5 rounded border ${priorityBadge(selectedAlert.priority)}`}>
+                    {selectedAlert.priority}
+                  </span>
                 </div>
-
-                <div className="panel-body">
-                  <div className="threat-banner">
-                    <div className={clsx("threat-level", selectedAlert.priority.toLowerCase())}>
-                      <AlertCircle size={32} />
-                      <div>
-                        <h2>{selectedAlert.priority.toUpperCase()} THREAT</h2>
-                        <p>{selectedAlert.category} DETECTED</p>
-                      </div>
+                <h2 className="text-base font-bold text-white">{selectedAlert.category}</h2>
+                <div className="p-3 rounded-xl bg-slate-950 border border-slate-800 text-xs text-slate-200 flex gap-2">
+                  <Terminal size={14} className="text-slate-400 shrink-0 mt-0.5" />
+                  <span>{selectedAlert.message}</span>
+                </div>
+                <div className="grid grid-cols-2 gap-2 text-xs">
+                  <div className="p-2.5 rounded-lg bg-slate-950 border border-slate-800">
+                    <div className="text-[10px] text-slate-400">COORDINATES</div>
+                    <div className="font-mono text-white mt-0.5">
+                      {selectedAlert.lat.toFixed(4)}, {selectedAlert.lng.toFixed(4)}
                     </div>
                   </div>
-
-                  <div className="intel-grid">
-                    <div className="intel-card">
-                      <label>SATELLITE IMAGE INTEL</label>
-                      <div className="sat-preview">
-                        {/* Satellite preview when NEXT_PUBLIC_MAPBOX_TOKEN is configured */}
-                        <div
-                          className="sat-placeholder"
-                          style={
-                            process.env.NEXT_PUBLIC_MAPBOX_TOKEN
-                              ? { backgroundImage: `url('https://api.mapbox.com/styles/v1/mapbox/satellite-v9/static/${selectedAlert.lng},${selectedAlert.lat},16,0/400x250?access_token=${process.env.NEXT_PUBLIC_MAPBOX_TOKEN}')` }
-                              : undefined
-                          }
-                        >
-                          <div className="target-crosshair"></div>
-                          <div className="sat-overlay-text">SATELLITE INTEL: LIVE ZOOM x16</div>
-                        </div>
-                      </div>
-                    </div>
-
-                    <div className="intel-row">
-                      <div className="i-bit">
-                        <label>COORDINATES</label>
-                        <div className="val">{selectedAlert.lat.toFixed(6)}, {selectedAlert.lng.toFixed(6)}</div>
-                      </div>
-                      <div className="i-bit">
-                        <label>BATTERY</label>
-                        <div className="val">{selectedAlert.battery}% <div className="bat-bar"><div className="inner" style={{ width: selectedAlert.battery + '%' }}></div></div></div>
-                      </div>
-                    </div>
-
-                    <div className="intel-card full">
-                      <label>TRANSCRIPTION / MESSAGE</label>
-                      <div className="msg-log">
-                        <Terminal size={14} />
-                        <span>&quot;{selectedAlert.message}&quot;</span>
-                      </div>
+                  <div className="p-2.5 rounded-lg bg-slate-950 border border-slate-800">
+                    <div className="text-[10px] text-slate-400">DEVICE TELEMETRY</div>
+                    <div className="text-white mt-0.5">
+                      {selectedAlert.battery}% • {selectedAlert.isOffline ? "Mesh Offline" : "Cellular"}
                     </div>
                   </div>
                 </div>
-
-                <div className="panel-f">
-                  <button className="btn-dispatch" onClick={() => handleUpdateStatus(selectedAlert.id, 'Assigned')}>
-                    {selectedAlert.status === 'Assigned' ? 'UNIT ON MISSION' : 'DISPATCH SAR UNIT'}
+                <div className="p-2.5 rounded-lg bg-slate-950 border border-slate-800 text-xs">
+                  <div className="text-[10px] text-slate-400">SIMULATION STATUS</div>
+                  <div className="font-bold text-emerald-300 mt-0.5">{selectedAlert.status}</div>
+                </div>
+                <div className="grid grid-cols-2 gap-2 pt-2">
+                  <button
+                    type="button"
+                    onClick={() => handleUpdateStatus(selectedAlert.id, "Assigned")}
+                    className="py-2 px-3 rounded-lg bg-orange-600 hover:bg-orange-500 text-xs font-bold text-white"
+                  >
+                    Dispatch SAR Unit
                   </button>
-                  <button className="btn-rescue" onClick={() => handleUpdateStatus(selectedAlert.id, 'Rescued')}>
-                    SIGNAL: SAFE / RESCUED
+                  <button
+                    type="button"
+                    onClick={() => handleUpdateStatus(selectedAlert.id, "Rescued")}
+                    className="py-2 px-3 rounded-lg bg-emerald-600 hover:bg-emerald-500 text-xs font-bold text-white"
+                  >
+                    Mark Rescued
                   </button>
                 </div>
-              </motion.div>
+              </>
             )}
-          </AnimatePresence>
-        </main>
+
+            {rightMode === "scenarios" && (
+              <div className="space-y-2">
+                <p className="text-xs text-slate-400">
+                  Select any of the 25 synthetic disaster scenarios to focus on the map or prefill a simulated SOS.
+                </p>
+                {DISASTER_SCENARIOS.map((sc) => (
+                  <button
+                    key={sc.scenarioId}
+                    type="button"
+                    onClick={() => handleLoadScenario(sc.scenarioId)}
+                    className={`w-full text-left p-2.5 rounded-xl border text-xs ${
+                      selectedScenarioId === sc.scenarioId
+                        ? "border-sky-500 bg-sky-500/10"
+                        : "border-slate-800 bg-slate-950/70 hover:border-slate-700"
+                    }`}
+                  >
+                    <div className="flex items-center justify-between">
+                      <span className="font-mono text-sky-400">{sc.scenarioId}</span>
+                      <span className={`text-[10px] px-1.5 py-0.5 rounded border ${priorityBadge(sc.priority)}`}>
+                        {sc.priority}
+                      </span>
+                    </div>
+                    <div className="font-semibold text-white mt-0.5">{sc.title}</div>
+                    <div className="text-[11px] text-slate-400 mt-0.5">{sc.demonstrates}</div>
+                  </button>
+                ))}
+              </div>
+            )}
+
+            {rightMode === "sos" && (
+              <form onSubmit={handleSubmitSyntheticSOS} className="space-y-3 text-xs">
+                <p className="text-slate-400">
+                  Submit a synthetic SOS into your session simulation. Real rule-based triage assigns priority and adds it to the queue &amp; map.
+                </p>
+                <label className="block">
+                  <span className="text-slate-300 font-semibold">Preset Scenario</span>
+                  <select
+                    value={selectedScenarioId}
+                    onChange={(e) => {
+                      const sc = DISASTER_SCENARIOS.find((x) => x.scenarioId === e.target.value);
+                      setSelectedScenarioId(e.target.value);
+                      if (sc) {
+                        setSosMessage(sc.message);
+                        setSosLat(String(sc.lat));
+                        setSosLng(String(sc.lng));
+                        setSosOffline(sc.isOffline);
+                      }
+                    }}
+                    className="mt-1 w-full rounded bg-slate-950 border border-slate-700 px-2.5 py-1.5 text-slate-100"
+                  >
+                    {DISASTER_SCENARIOS.map((sc) => (
+                      <option key={sc.scenarioId} value={sc.scenarioId}>
+                        {sc.scenarioId}: {sc.title}
+                      </option>
+                    ))}
+                  </select>
+                </label>
+                <label className="block">
+                  <span className="text-slate-300 font-semibold">Simulated Distress Message</span>
+                  <textarea
+                    rows={3}
+                    value={sosMessage}
+                    onChange={(e) => setSosMessage(e.target.value)}
+                    className="mt-1 w-full rounded bg-slate-950 border border-slate-700 p-2 text-slate-100"
+                    required
+                  />
+                </label>
+                <div className="grid grid-cols-2 gap-2">
+                  <label className="block">
+                    <span className="text-slate-300">Lat</span>
+                    <input
+                      value={sosLat}
+                      onChange={(e) => setSosLat(e.target.value)}
+                      className="mt-1 w-full rounded bg-slate-950 border border-slate-700 px-2 py-1 text-slate-100"
+                    />
+                  </label>
+                  <label className="block">
+                    <span className="text-slate-300">Lng</span>
+                    <input
+                      value={sosLng}
+                      onChange={(e) => setSosLng(e.target.value)}
+                      className="mt-1 w-full rounded bg-slate-950 border border-slate-700 px-2 py-1 text-slate-100"
+                    />
+                  </label>
+                </div>
+                <label className="flex items-center gap-2 text-slate-300">
+                  <input type="checkbox" checked={sosOffline} onChange={(e) => setSosOffline(e.target.checked)} />
+                  Simulate Bluetooth Mesh Relay
+                </label>
+                <button
+                  type="submit"
+                  disabled={submittingSos}
+                  className="w-full py-2 rounded-lg bg-red-600 hover:bg-red-500 font-bold text-white flex items-center justify-center gap-1.5"
+                >
+                  <Send size={13} /> {submittingSos ? "Triaging..." : "Dispatch Simulated SOS"}
+                </button>
+              </form>
+            )}
+
+            {rightMode === "compare" && selectedAlert && (
+              <div className="space-y-3 text-xs">
+                <div className="flex items-center gap-1.5 font-bold text-white">
+                  <GitCompare size={14} className="text-sky-400" /> Incident Comparison
+                </div>
+                <select
+                  aria-label="Compare incident"
+                  value={compareId}
+                  onChange={(e) => setCompareId(e.target.value)}
+                  className="w-full rounded bg-slate-950 border border-slate-700 px-2 py-1.5 text-slate-100"
+                >
+                  {alerts.slice(0, 25).map((a) => (
+                    <option key={a.id} value={a.id}>
+                      {a.id} — {a.category} ({a.priority})
+                    </option>
+                  ))}
+                </select>
+                <div className="grid grid-cols-3 gap-2 p-2.5 rounded-xl bg-slate-950 border border-slate-800">
+                  <div className="text-slate-400 font-semibold">Field</div>
+                  <div className="text-sky-400 font-semibold">{selectedAlert.id}</div>
+                  <div className="text-amber-400 font-semibold">{compareAlert.id}</div>
+                  <div className="text-slate-400">Priority</div>
+                  <div>{selectedAlert.priority}</div>
+                  <div>{compareAlert.priority}</div>
+                  <div className="text-slate-400">Category</div>
+                  <div>{selectedAlert.category}</div>
+                  <div>{compareAlert.category}</div>
+                  <div className="text-slate-400">Status</div>
+                  <div>{selectedAlert.status}</div>
+                  <div>{compareAlert.status}</div>
+                  <div className="text-slate-400">Battery</div>
+                  <div>{selectedAlert.battery}%</div>
+                  <div>{compareAlert.battery}%</div>
+                </div>
+              </div>
+            )}
+
+            {rightMode === "resources" && (
+              <div className="space-y-2 text-xs">
+                <p className="text-slate-400">
+                  Simulated relay nodes, shelters, and SAR units backing dashboard readiness calculations.
+                </p>
+                {SIM_RESOURCES.map((res) => (
+                  <div key={res.id} className="p-2.5 rounded-xl bg-slate-950 border border-slate-800 flex items-center justify-between gap-2">
+                    <div>
+                      <div className="font-semibold text-white">{res.name}</div>
+                      <div className="text-[11px] text-slate-400">
+                        {res.type} • {res.sector}
+                      </div>
+                    </div>
+                    <div className="text-right">
+                      <div className="text-[11px] font-bold text-emerald-300">{res.status}</div>
+                      <div className="text-[10px] text-slate-400">{res.capacityLabel}</div>
+                    </div>
+                  </div>
+                ))}
+              </div>
+            )}
+          </div>
+        </section>
       </div>
-
-      <style jsx>{`
-        .operational-dashboard {
-          height: 100vh;
-          width: 100vw;
-          background: #020617;
-          color: white;
-          font-family: 'JetBrains Mono', 'Inter', monospace;
-          display: flex;
-          flex-direction: column;
-          overflow: hidden;
-        }
-
-        .top-global-nav {
-          height: 70px;
-          border-bottom: 2px solid rgba(255,255,255,0.05);
-          display: flex;
-          align-items: center;
-          padding: 0 2rem;
-          background: rgba(15, 23, 42, 0.9);
-          backdrop-filter: blur(20px);
-          justify-content: space-between;
-          z-index: 100;
-        }
-
-        .branding-area { display: flex; align-items: center; gap: 1.5rem; }
-        .hq-logo { width: 44px; height: 44px; background: rgba(239, 68, 68, 0.1); border: 1px solid rgba(239, 68, 68, 0.2); border-radius: 12px; display: flex; align-items: center; justify-content: center; }
-        .hq-text h1 { font-size: 1rem; font-weight: 950; margin: 0; letter-spacing: 2px; }
-        .hq-text h1 span { color: #64748b; font-weight: 500; font-size: 0.75rem; margin-left: 8px; }
-        .live-line { font-size: 0.6rem; color: #10b981; display: flex; align-items: center; gap: 6px; font-weight: 900; margin-top: 4px; }
-        .ping { width: 6px; height: 6px; background: #10b981; border-radius: 50%; animation: blink 1s infinite; }
-        @keyframes blink { 0% { opacity: 0.3; } 50% { opacity: 1; } 100% { opacity: 0.3; } }
-
-        .search-global { background: rgba(0,0,0,0.3); border: 1px solid rgba(255,255,255,0.05); border-radius: 6px; padding: 10px 15px; display: flex; align-items: center; gap: 12px; width: 350px; }
-        .search-global input { background: none; border: none; color: white; outline: none; width: 100%; font-size: 0.8rem; }
-
-        .ops-meta { display: flex; align-items: center; gap: 2rem; }
-        .time-readout { font-size: 0.85rem; font-weight: 700; color: #64748b; }
-        .user-pill { background: #3b82f6; color: white; padding: 4px 12px; border-radius: 4px; font-size: 0.7rem; font-weight: 900; }
-
-        .main-ops-layout { flex: 1; display: flex; overflow: hidden; }
-
-        .intel-sidebar { width: 400px; border-right: 1px solid rgba(255,255,255,0.05); display: flex; flex-direction: column; overflow: hidden; }
-        .intel-section { padding: 1.5rem; border-bottom: 2px solid rgba(255,255,255,0.02); }
-        .sect-h { display: flex; justify-content: space-between; align-items: center; margin-bottom: 1.5rem; }
-        .sect-h h3 { font-size: 0.7rem; font-weight: 900; color: #475569; letter-spacing: 1.5px; margin: 0; }
-
-        .stats-grid { display: grid; grid-template-columns: 1fr 1fr; gap: 0.75rem; }
-        .stat-brick { background: rgba(30, 41, 59, 0.4); border: 1px solid rgba(255,255,255,0.03); padding: 1rem; border-radius: 12px; }
-        .brick-h { font-size: 0.6rem; font-weight: 800; color: #64748b; margin-bottom: 6px; display: flex; align-items: center; gap: 6px; }
-        .brick-v { font-size: 1.25rem; font-weight: 950; }
-
-        .feed-area { flex: 1; display: flex; flex-direction: column; overflow: hidden; }
-        .feed-toggles { display: flex; background: rgba(0,0,0,0.3); border-radius: 6px; padding: 2px; }
-        .feed-toggles button { background: none; border: none; color: #475569; font-size: 0.6rem; font-weight: 900; padding: 4px 10px; cursor: pointer; border-radius: 4px; }
-        .feed-toggles button.on { background: #3b82f6; color: white; }
-
-        .incident-list { flex: 1; overflow-y: auto; display: flex; flex-direction: column; gap: 0.75rem; padding-right: 4px; }
-        .incident-list::-webkit-scrollbar { width: 4px; }
-        .incident-list::-webkit-scrollbar-thumb { background: rgba(255,255,255,0.05); border-radius: 10px; }
-
-        .incident-tab { 
-          background: rgba(255,255,255,0.01); 
-          border: 1px solid rgba(255,255,255,0.05); 
-          padding: 1.25rem; 
-          border-radius: 12px; 
-          cursor: pointer; 
-          transition: all 0.2s;
-        }
-        .incident-tab:hover { background: rgba(255,255,255,0.04); }
-        .incident-tab.selected { border-color: #3b82f6; background: rgba(59, 130, 246, 0.05); box-shadow: 0 0 20px rgba(59, 130, 246, 0.1); }
-
-        .tab-h { display: flex; align-items: center; gap: 8px; margin-bottom: 0.5rem; }
-        .p-dot { width: 6px; height: 6px; border-radius: 50%; }
-        .critical .p-dot { background: #ef4444; box-shadow: 0 0 8px #ef4444; }
-        .high .p-dot { background: #f97316; box-shadow: 0 0 8px #f97316; }
-        .moderate .p-dot { background: #3b82f6; box-shadow: 0 0 8px #3b82f6; }
-        .low .p-dot { background: #10b981; }
-
-        .p-cat { font-size: 0.75rem; font-weight: 800; }
-        .p-time { margin-left: auto; font-size: 0.65rem; color: #475569; font-weight: 800; }
-        .tab-b { font-size: 0.8rem; color: #94a3b8; line-height: 1.4; margin-bottom: 1rem; }
-        .tab-f { font-size: 0.65rem; color: #475569; font-weight: 800; display: flex; justify-content: space-between; }
-        .status-tag { color: #10b981; text-transform: uppercase; }
-
-        .map-theatre { flex: 1; position: relative; display: flex; }
-        .map-view-wrapper { flex: 1; position: relative; z-index: 10; }
-
-        .map-overlay-tl { position: absolute; top: 2rem; left: 2rem; z-index: 50; }
-        .intel-box { background: rgba(15, 23, 42, 0.8); backdrop-filter: blur(20px); border: 2px solid rgba(255,255,255,0.05); border-radius: 12px; padding: 1.25rem; }
-        .intel-box .line { font-family: 'Courier New', monospace; font-size: 0.7rem; color: #10b981; font-weight: 800; margin-bottom: 4px; }
-
-        .map-overlay-br { position: absolute; bottom: 2rem; right: 2rem; z-index: 50; }
-        .map-legend { background: rgba(15, 23, 42, 0.8); backdrop-filter: blur(20px); border: 1px solid rgba(255,255,255,0.05); border-radius: 8px; padding: 8px 15px; display: flex; gap: 1rem; }
-        .l-item { display: flex; align-items: center; gap: 8px; font-size: 0.6rem; font-weight: 900; color: #94a3b8; }
-        .dot { width: 8px; height: 8px; border-radius: 50%; }
-        .dot.critical { background: #ef4444; }
-        .dot.high { background: #f97316; }
-        .dot.moderate { background: #3b82f6; }
-
-        .tactical-panel { width: 500px; background: #0f172a; border-left: 3px solid rgba(255,255,255,0.05); display: flex; flex-direction: column; z-index: 80; box-shadow: -40px 0 100px rgba(0,0,0,0.8); }
-        .panel-h { padding: 1.5rem; display: flex; justify-content: space-between; align-items: center; border-bottom: 2px solid rgba(255,255,255,0.05); }
-        .id-code { font-size: 0.8rem; font-weight: 950; color: #3b82f6; letter-spacing: 2px; }
-        .close-panel { background: none; border: none; color: white; cursor: pointer; font-size: 1.25rem; font-weight: 900; }
-
-        .panel-body { flex: 1; overflow-y: auto; padding: 2rem; display: flex; flex-direction: column; gap: 2rem; }
-        
-        .threat-level { display: flex; gap: 1.5rem; align-items: center; padding: 1.5rem; border-radius: 16px; border: 2px solid transparent; }
-        .threat-level.critical { background: rgba(239, 68, 68, 0.1); border-color: rgba(239, 68, 68, 0.2); color: #f87171; }
-        .threat-level.high { background: rgba(249, 115, 22, 0.1); border-color: rgba(249, 115, 22, 0.2); color: #fb923c; }
-        .threat-level.moderate { background: rgba(59, 130, 246, 0.1); border-color: rgba(59, 130, 246, 0.2); color: #60a5fa; }
-        .threat-level.low { background: rgba(16, 185, 129, 0.1); border-color: rgba(16, 185, 129, 0.2); color: #34d399; }
-        
-        .threat-level h2 { font-size: 1.5rem; font-weight: 950; margin: 0; }
-        .threat-level p { font-size: 0.8rem; font-weight: 800; margin-top: 4px; opacity: 0.8; }
-
-        .intel-grid { display: flex; flex-direction: column; gap: 2rem; }
-        .intel-card label { display: block; font-size: 0.65rem; font-weight: 900; color: #475569; letter-spacing: 1.5px; margin-bottom: 1rem; text-transform: uppercase; }
-        
-        .sat-preview { border-radius: 12px; overflow: hidden; border: 2px solid rgba(255,255,255,0.05); position: relative; }
-        .sat-placeholder { height: 280px; background-size: cover; background-position: center; position: relative; }
-        .target-crosshair { position: absolute; top: 50%; left: 50%; transform: translate(-50%, -50%); width: 100px; height: 100px; border: 1px dashed rgba(239, 68, 68, 0.5); border-radius: 50%; }
-        .target-crosshair:before { content: ''; position: absolute; top: -10px; left: 50%; width: 2px; height: 120px; background: rgba(239,68,68,0.3); transform: translateX(-50%); }
-        .target-crosshair:after { content: ''; position: absolute; left: -10px; top: 50%; height: 2px; width: 120px; background: rgba(239,68,68,0.3); transform: translateY(-50%); }
-        .sat-overlay-text { position: absolute; bottom: 1rem; right: 1rem; font-size: 0.6rem; font-weight: 900; background: rgba(0,0,0,0.8); padding: 4px 10px; border-radius: 4px; color: #ef4444; border: 1px solid rgba(239,68,68,0.3); }
-
-        .intel-row { display: grid; grid-template-columns: 1fr 1fr; gap: 1.5rem; }
-        .i-bit .val { font-size: 1rem; font-weight: 900; color: #10b981; font-family: 'Courier New', monospace; }
-        
-        .bat-bar { width: 100%; height: 6px; background: rgba(255,255,255,0.05); border-radius: 10px; margin-top: 10px; overflow: hidden; }
-        .bat-bar .inner { height: 100%; background: #10b981; border-radius: 10px; }
-
-        .msg-log { background: rgba(0,0,0,0.4); padding: 1.5rem; border-radius: 12px; display: flex; gap: 12px; border: 1px solid rgba(255,255,255,0.03); }
-        .msg-log span { font-size: 0.95rem; color: #cbd5e1; font-style: italic; line-height: 1.6; }
-
-        .panel-f { padding: 2rem; background: rgba(15, 23, 42, 0.8); border-top: 2px solid rgba(255,255,255,0.05); display: flex; flex-direction: column; gap: 1rem; }
-        .btn-dispatch { background: #3b82f6; color: white; border: none; padding: 1.25rem; border-radius: 12px; font-weight: 950; font-size: 1rem; cursor: pointer; transition: all 0.2s; box-shadow: 0 4px 20px rgba(59, 130, 246, 0.3); }
-        .btn-dispatch:hover { transform: translateY(-3px); background: #2563eb; }
-        .btn-rescue { background: none; border: 2px solid #334155; color: white; padding: 1rem; border-radius: 12px; font-weight: 800; cursor: pointer; }
-      `}</style>
     </div>
   );
 }
