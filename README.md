@@ -11,6 +11,8 @@
 
 ![Aapda Matrix Desktop Overview](docs/screenshots/01-overview.png)
 
+![Aapda Matrix Incident Comparison & OpenStreetMap Theatre](docs/screenshots/03-sos-comparison.png)
+
 <details>
 <summary>Mobile Responsive View</summary>
 
